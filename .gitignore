@@ -1,6 +1,7 @@
 /build/
 app/build/
 .gradle/
+.gradle-home/
 .kotlin/
 *.iml
 local.properties
@@ -31,4 +32,4 @@ GEMINI.md
 # Build Artifacts
 app/release/
 .artifacts/
-
+ref/

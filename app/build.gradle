@@ -50,6 +50,34 @@ def isSplitApksEnabled() {
     return project.hasProperty('splitApks') && project.property('splitApks').toString().toBoolean()
 }
 
+// Resolve the Rust toolchain executables.
+//
+// The rust-android plugin only uses `rustcCommand` to probe the host triple
+// (CargoBuildTask.getDefaultTargetTriple); it never exports RUSTC to the
+// `cargo build` process it spawns. Cargo therefore resolves `rustc` from PATH,
+// and on a host that also ships a distro Rust (e.g. Fedora's /usr/bin/rustc)
+// that picks a toolchain whose sysroot has no Android `core`/`std`, failing with
+//   error[E0463]: can't find crate for `core`
+//   = note: the `armv7-linux-androideabi` target may not be installed
+// even though the rustup toolchain behind `cargoCommand` has it installed.
+// Every cargoBuild* task must therefore pin RUSTC (and put the matching bin
+// directory first on PATH) so cargo and rustc come from the same toolchain.
+def resolveRustToolchain() {
+    def home = System.getenv("HOME")
+    def candidatePaths = ["${home}/.cargo/bin", "/home/vagrant/.cargo/bin", "/usr/local/cargo/bin", "/usr/bin"]
+    def resolvedCargo = null
+    def resolvedRustc = null
+
+    candidatePaths.each { loc ->
+        def cargoFile = new File(loc, "cargo")
+        def rustcFile = new File(loc, "rustc")
+        if (cargoFile.exists() && resolvedCargo == null) resolvedCargo = cargoFile.absolutePath
+        if (rustcFile.exists() && resolvedRustc == null) resolvedRustc = rustcFile.absolutePath
+    }
+
+    return [cargo: resolvedCargo, rustc: resolvedRustc]
+}
+
 configurations {
     onnxRuntime
 }
@@ -64,20 +92,9 @@ cargo {
     pythonCommand = "python"
 
     // F-Droid & Environment Toolchain Path Resolution
-    def home = System.getenv("HOME")
-    def candidatePaths = ["${home}/.cargo/bin", "/home/vagrant/.cargo/bin", "/usr/local/cargo/bin", "/usr/bin"]
-    def resolvedCargo = null
-    def resolvedRustc = null
-
-    candidatePaths.each { loc ->
-        def cargoFile = new File(loc, "cargo")
-        def rustcFile = new File(loc, "rustc")
-        if (cargoFile.exists() && resolvedCargo == null) resolvedCargo = cargoFile.absolutePath
-        if (rustcFile.exists() && resolvedRustc == null) resolvedRustc = rustcFile.absolutePath
-    }
-
-    if (resolvedCargo) cargoCommand = resolvedCargo
-    if (resolvedRustc) rustcCommand = resolvedRustc
+    def toolchain = resolveRustToolchain()
+    if (toolchain.cargo) cargoCommand = toolchain.cargo
+    if (toolchain.rustc) rustcCommand = toolchain.rustc
 }
 
 // --- NATIVE LIBRARY TASKS ---
@@ -109,6 +126,17 @@ tasks.configureEach { task ->
         if (task.hasProperty('environment')) {
             task.environment 'ORT_LIB_LOCATION', "${layout.buildDirectory.get().asFile}/onnxruntime/jni"
             task.environment 'ORT_SKIP_DOWNLOAD', '1'
+
+            // Keep cargo and rustc on the same toolchain (see resolveRustToolchain).
+            def toolchain = resolveRustToolchain()
+            if (toolchain.rustc) {
+                task.environment 'RUSTC', toolchain.rustc
+            }
+            if (toolchain.cargo) {
+                def cargoBin = new File(toolchain.cargo).parent
+                def inheritedPath = System.getenv('PATH')
+                task.environment 'PATH', inheritedPath ? "${cargoBin}:${inheritedPath}" : cargoBin
+            }
         }
     }
     if (task.name.startsWith('merge') && (task.name.endsWith('NativeLibs') || task.name.endsWith('JniLibFolders'))) {
