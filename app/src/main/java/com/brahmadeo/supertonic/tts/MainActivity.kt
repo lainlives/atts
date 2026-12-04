@@ -24,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.brahmadeo.supertonic.tts.service.IPlaybackListener
@@ -32,6 +34,7 @@ import com.brahmadeo.supertonic.tts.service.PlaybackService
 import com.brahmadeo.supertonic.tts.ui.DownloadScreen
 import com.brahmadeo.supertonic.tts.ui.MainScreen
 import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
+import com.brahmadeo.supertonic.tts.model.VoiceOption
 import com.brahmadeo.supertonic.tts.utils.AssetManager
 import com.brahmadeo.supertonic.tts.utils.EbookManager
 import com.brahmadeo.supertonic.tts.utils.EbookParser
@@ -111,6 +114,20 @@ class MainActivity : ComponentActivity() {
         R.string.lang_turkish to "tr",
         R.string.lang_ukrainian to "uk",
         R.string.lang_vietnamese to "vi"
+    )
+
+    /** Built-in voice definitions bundled with every model version, in canonical display order. */
+    private val builtInVoiceResources = listOf(
+        "M1.json" to R.string.voice_m1,
+        "M2.json" to R.string.voice_m2,
+        "M3.json" to R.string.voice_m3,
+        "M4.json" to R.string.voice_m4,
+        "M5.json" to R.string.voice_m5,
+        "F1.json" to R.string.voice_f1,
+        "F2.json" to R.string.voice_f2,
+        "F3.json" to R.string.voice_f3,
+        "F4.json" to R.string.voice_f4,
+        "F5.json" to R.string.voice_f5
     )
 
     private var currentModelVersion = "v1" // "v1", "v2", or "v3"
@@ -265,6 +282,10 @@ class MainActivity : ComponentActivity() {
         // Initial setup based on saved language
         val savedLang = getSharedPreferences("SupertonicPrefs", MODE_PRIVATE).getString("selected_lang", MainViewModel.DEFAULT_LANG) ?: MainViewModel.DEFAULT_LANG
         currentModelVersion = resolveModelVersion(savedLang)
+
+        // Voices shipped inside the APK (the trained v2/v3 English styles) must reach
+        // filesDir before the voice list is built.
+        AssetManager.installBundledVoiceStyles(this)
 
         // On FIRST LAUNCH, we check/download the required version.
         // If English (default), we ensure V1 is ready.
@@ -486,11 +507,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (viewModel.showDeleteVoiceConfirmDialog.value) {
-                        val voiceFile = viewModel.pendingDeleteVoiceFile.value ?: viewModel.selectedVoiceFile.value
-                        val voiceName = voiceFile.removeSuffix(".json")
+                        val voiceKey = viewModel.pendingDeleteVoiceKey.value
+                            ?: "$currentModelVersion|${viewModel.selectedVoiceFile.value}"
+                        val voiceFileName = VoiceOption.parseKey(voiceKey)?.second ?: voiceKey
+                        val voiceName = voiceFileName.removeSuffix(".json")
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = {
-                                viewModel.pendingDeleteVoiceFile.value = null
+                                viewModel.pendingDeleteVoiceKey.value = null
                                 viewModel.showDeleteVoiceConfirmDialog.value = false
                             },
                             title = { Text(getString(R.string.delete_voice_title)) },
@@ -506,7 +529,7 @@ class MainActivity : ComponentActivity() {
                             },
                             dismissButton = {
                                 TextButton(onClick = {
-                                    viewModel.pendingDeleteVoiceFile.value = null
+                                    viewModel.pendingDeleteVoiceKey.value = null
                                     viewModel.showDeleteVoiceConfirmDialog.value = false
                                 }) { Text(getString(R.string.cancel)) }
                             }
@@ -514,16 +537,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (viewModel.showCustomVoicesDialog.value) {
-                        val defaultVoiceFiles = remember {
-                            listOf(
-                                "M1.json", "M2.json", "M3.json", "M4.json", "M5.json",
-                                "F1.json", "F2.json", "F3.json", "F4.json", "F5.json"
-                            )
-                        }
-                        val customVoices = remember(viewModel.voiceFiles.size, viewModel.selectedVoiceFile.value) {
-                            viewModel.voiceFiles.entries.filter { it.value !in defaultVoiceFiles }
-                        }
-                        
+                        val customVoices = viewModel.voiceOptions.filter { it.isCustom }
+
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { viewModel.showCustomVoicesDialog.value = false },
                             title = { Text(getString(R.string.custom_voices_title)) },
@@ -538,16 +553,38 @@ class MainActivity : ComponentActivity() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
+                                    // Which model version the next imported voice definition is written into.
+                                    Text(
+                                        text = getString(R.string.import_voice_target_label),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        for (version in AssetManager.VERSION_ORDER) {
+                                            FilterChip(
+                                                selected = viewModel.importTargetVersion.value == version,
+                                                onClick = { viewModel.importTargetVersion.value = version },
+                                                enabled = AssetManager.isVersionReady(this@MainActivity, version),
+                                                label = { Text(version) }
+                                            )
+                                        }
+                                    }
+
                                     val linkStyle = SpanStyle(
                                         color = MaterialTheme.colorScheme.primary,
                                         textDecoration = TextDecoration.Underline
                                     )
                                     val annotatedString = buildAnnotatedString {
-                                        append("Tip: Voice styles are .json files containing speaker characteristics. You can extract them from your own voice recordings using the external python project: ")
+                                        append(getString(R.string.custom_voices_tip_prefix))
+                                        append(" ")
                                         withLink(LinkAnnotation.Url("https://github.com/saurabhv749/supertonic3-voice-clone", styles = TextLinkStyles(style = linkStyle))) {
-                                            append("supertonic3-voice-clone")
+                                            append(getString(R.string.custom_voices_tip_link))
                                         }
-                                        append(" on a computer.")
+                                        append(" ")
+                                        append(getString(R.string.custom_voices_tip_suffix))
                                     }
 
                                     Text(
@@ -574,7 +611,7 @@ class MainActivity : ComponentActivity() {
                                     
                                     if (customVoices.isEmpty()) {
                                         Text(
-                                            text = "No custom voices imported yet.",
+                                            text = getString(R.string.custom_voices_empty),
                                             style = MaterialTheme.typography.bodyMedium,
                                             modifier = Modifier.padding(vertical = 16.dp)
                                         )
@@ -586,26 +623,32 @@ class MainActivity : ComponentActivity() {
                                                 .verticalScroll(scrollState),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            for (entry in customVoices) {
+                                            for (voice in customVoices) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = entry.key,
+                                                        text = voice.displayName,
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         modifier = Modifier.weight(1f)
                                                     )
+                                                    Text(
+                                                        text = "(${voice.version})",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(start = 8.dp)
+                                                    )
                                                     IconButton(
                                                         onClick = {
-                                                            viewModel.pendingDeleteVoiceFile.value = entry.value
+                                                            viewModel.pendingDeleteVoiceKey.value = voice.key
                                                             viewModel.showDeleteVoiceConfirmDialog.value = true
                                                         }
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Default.Delete,
-                                                            contentDescription = "Delete Voice",
+                                                            contentDescription = getString(R.string.delete_voice_content_description),
                                                             tint = MaterialTheme.colorScheme.error
                                                         )
                                                     }
@@ -680,21 +723,15 @@ class MainActivity : ComponentActivity() {
                             }
                         },
 
-                        voices = viewModel.voiceFiles,
-                        selectedVoiceFile = viewModel.selectedVoiceFile.value,
-                        onVoiceChange = {
-                            if (viewModel.selectedVoiceFile.value != it) {
-                                viewModel.selectedVoiceFile.value = it
-                                saveStringPref("selected_voice", it)
-                                val resetIntent = Intent(this, PlaybackService::class.java).apply { action = "RESET_ENGINE" }
-                                startService(resetIntent)
-                            }
-                        },
+                        voices = viewModel.voiceOptions,
+                        selectedVoiceKey = "$currentModelVersion|${viewModel.selectedVoiceFile.value}",
+                        onVoiceChange = { onVoiceSelected(it, secondary = false) },
                         preferredModelEngine = viewModel.preferredModelEngine.value,
                         onPreferredModelEngineChange = { newEngine ->
                             onPreferredModelEngineChanged(newEngine)
                         },
                         onCustomVoicesClick = {
+                            viewModel.importTargetVersion.value = currentModelVersion
                             viewModel.showCustomVoicesDialog.value = true
                         },
 
@@ -708,11 +745,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         },
-                        selectedVoiceFile2 = viewModel.selectedVoiceFile2.value,
-                        onVoice2Change = {
-                            viewModel.selectedVoiceFile2.value = it
-                            saveStringPref("selected_voice_2", it)
-                        },
+                        selectedVoiceKey2 = "$currentModelVersion|${viewModel.selectedVoiceFile2.value}",
+                        onVoice2Change = { onVoiceSelected(it, secondary = true) },
                         mixAlpha = viewModel.mixAlpha.floatValue,
                         onMixAlphaChange = { 
                             viewModel.mixAlpha.floatValue = it
@@ -906,7 +940,7 @@ class MainActivity : ComponentActivity() {
             Log.i("MainActivity", "Engine already initialized for $version, skipping reload")
             viewModel.isInitializing.value = false
             currentModelVersion = version
-            setupVoicesMap(version, viewModel.currentLang.value)
+            setupVoiceOptions(viewModel.currentLang.value)
             return
         }
 
@@ -915,7 +949,7 @@ class MainActivity : ComponentActivity() {
         
         lifecycleScope.launch {
             withContext(Dispatchers.Main) {
-                setupVoicesMap(version, viewModel.currentLang.value)
+                setupVoiceOptions(viewModel.currentLang.value)
             }
 
             val success = withContext(Dispatchers.IO) {
@@ -953,48 +987,97 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun setupVoicesMap(version: String, lang: String) {
-        viewModel.voiceFiles.clear()
-        val voiceResources = mapOf(
-            "M1.json" to R.string.voice_m1,
-            "M2.json" to R.string.voice_m2,
-            "M3.json" to R.string.voice_m3,
-            "M4.json" to R.string.voice_m4,
-            "M5.json" to R.string.voice_m5,
-            "F1.json" to R.string.voice_f1,
-            "F2.json" to R.string.voice_f2,
-            "F3.json" to R.string.voice_f3,
-            "F4.json" to R.string.voice_f4,
-            "F5.json" to R.string.voice_f5
-        )
+    /**
+     * Applies a voice picked from the unified list.
+     *
+     * Both voice slots resolve against the active model version's directory, so picking a voice
+     * from another version also makes that version active and re-points the partner slot when its
+     * file does not exist there. Playback is reset so the engine reloads the new style.
+     */
+    private fun onVoiceSelected(voice: VoiceOption, secondary: Boolean) {
+        val prefKey = if (secondary) "selected_voice_2" else "selected_voice"
+        val current = if (secondary) viewModel.selectedVoiceFile2.value else viewModel.selectedVoiceFile.value
+        val versionMatches = voice.version == currentModelVersion
+        if (current == voice.fileName && versionMatches) return
 
-        voiceResources.forEach { (filename, resId) ->
-            viewModel.voiceFiles[getLocalizedResource(this, lang, resId)] = filename
-        }
+        if (secondary) viewModel.selectedVoiceFile2.value = voice.fileName
+        else viewModel.selectedVoiceFile.value = voice.fileName
+        saveStringPref(prefKey, voice.fileName)
 
-        // Check dynamic dir for default listing
-        val voiceDir = File(filesDir, "$version/voice_styles")
-        if (voiceDir.exists()) {
-            val files = voiceDir.listFiles { _, name -> name.endsWith(".json") }
-            files?.forEach { file ->
-                if (!voiceResources.containsKey(file.name)) {
-                    val friendlyName = file.name.removeSuffix(".json")
-                    viewModel.voiceFiles[friendlyName] = file.name
-                }
+        if (!versionMatches) {
+            switchModel(voice.version)
+
+            // Keep the partner slot resolvable inside the newly active version.
+            val partnerPref = if (secondary) "selected_voice" else "selected_voice_2"
+            val partnerName = if (secondary) viewModel.selectedVoiceFile.value else viewModel.selectedVoiceFile2.value
+            val partnerDefault = if (secondary) MainViewModel.DEFAULT_VOICE else MainViewModel.DEFAULT_VOICE_2
+            if (viewModel.voiceOptions.none { it.version == voice.version && it.fileName == partnerName }) {
+                val fallback = viewModel.voiceOptions.firstOrNull {
+                    it.version == voice.version && it.fileName == partnerDefault
+                }?.fileName ?: viewModel.voiceOptions.firstOrNull { it.version == voice.version }?.fileName ?: partnerName
+                if (secondary) viewModel.selectedVoiceFile.value = fallback
+                else viewModel.selectedVoiceFile2.value = fallback
+                saveStringPref(partnerPref, fallback)
             }
         }
 
-        // Validate that currently selected voices exist in the updated map
-        if (!viewModel.voiceFiles.values.contains(viewModel.selectedVoiceFile.value)) {
-            val fallbackVoice = "F3.json"
-            viewModel.selectedVoiceFile.value = fallbackVoice
-            saveStringPref("selected_voice", fallbackVoice)
+        val resetIntent = Intent(this, PlaybackService::class.java).apply { action = "RESET_ENGINE" }
+        startService(resetIntent)
+    }
+
+    /**
+     * Rebuilds the unified voice list from every downloaded model version.
+     *
+     * Rows are emitted in [AssetManager.VERSION_ORDER] (v3 -> v2 -> v1); within one version the
+     * ten built-in voices come first, followed by any extra definitions found on disk (imported
+     * files and voices shipped with the app). The same file name can exist in several versions,
+     * so identity is the version-qualified [VoiceOption.key].
+     */
+    private fun setupVoiceOptions(lang: String) {
+        viewModel.voiceOptions.clear()
+        for (version in AssetManager.VERSION_ORDER) {
+            if (!AssetManager.isVersionReady(this, version)) continue
+            val voiceDir = File(filesDir, "$version/voice_styles")
+            if (!voiceDir.isDirectory) continue
+
+            val builtIn = mutableSetOf<String>()
+            for ((fileName, resId) in builtInVoiceResources) {
+                builtIn.add(fileName.lowercase())
+                if (!File(voiceDir, fileName).exists()) continue
+                viewModel.voiceOptions.add(
+                    VoiceOption(version, fileName, getLocalizedResource(this, lang, resId), isCustom = false)
+                )
+            }
+
+            voiceDir.listFiles { _, name -> name.endsWith(".json", ignoreCase = true) }
+                ?.sortedBy { it.name.lowercase() }
+                ?.forEach { file ->
+                    if (file.name.lowercase() in builtIn) return@forEach
+                    viewModel.voiceOptions.add(
+                        VoiceOption(version, file.name, file.name.removeSuffix(".json"), isCustom = true)
+                    )
+                }
         }
-        if (!viewModel.voiceFiles.values.contains(viewModel.selectedVoiceFile2.value)) {
-            val fallbackVoice2 = "M2.json"
-            viewModel.selectedVoiceFile2.value = fallbackVoice2
-            saveStringPref("selected_voice_2", fallbackVoice2)
-        }
+
+        normalizeSelectedVoice(secondary = false)
+        normalizeSelectedVoice(secondary = true)
+    }
+
+    /** Falls back to a sane default when a stored voice selection no longer exists on disk. */
+    private fun normalizeSelectedVoice(secondary: Boolean) {
+        val prefKey = if (secondary) "selected_voice_2" else "selected_voice"
+        val stored = if (secondary) viewModel.selectedVoiceFile2.value else viewModel.selectedVoiceFile.value
+        if (viewModel.voiceOptions.any { it.fileName == stored }) return
+
+        val preferred = if (secondary) MainViewModel.DEFAULT_VOICE_2 else MainViewModel.DEFAULT_VOICE
+        val fallback = viewModel.voiceOptions.firstOrNull { it.fileName == preferred && it.version == currentModelVersion }
+            ?: viewModel.voiceOptions.firstOrNull { it.fileName == preferred }
+            ?: viewModel.voiceOptions.firstOrNull()
+            ?: return
+
+        if (secondary) viewModel.selectedVoiceFile2.value = fallback.fileName
+        else viewModel.selectedVoiceFile.value = fallback.fileName
+        saveStringPref(prefKey, fallback.fileName)
     }
 
     private fun generateAndPlay(text: String) {
@@ -1020,8 +1103,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        val v1Name = viewModel.voiceFiles.entries.find { it.value == viewModel.selectedVoiceFile.value }?.key ?: "Voice 1"
-        val v2Name = viewModel.voiceFiles.entries.find { it.value == viewModel.selectedVoiceFile2.value }?.key ?: "Voice 2"
+        val v1Name = viewModel.voiceOptions.firstOrNull { it.fileName == viewModel.selectedVoiceFile.value }?.displayName ?: "Voice 1"
+        val v2Name = viewModel.voiceOptions.firstOrNull { it.fileName == viewModel.selectedVoiceFile2.value }?.displayName ?: "Voice 2"
         val voiceName = if (viewModel.isMixingEnabled.value) "Mixed: $v1Name + $v2Name" else v1Name
 
         HistoryManager.saveItem(this, text, voiceName)
@@ -1140,8 +1223,9 @@ class MainActivity : ComponentActivity() {
                     "custom_voice_${System.currentTimeMillis()}.json"
                 }
                 
-                // Save to active model version
-                val voiceDir = File(filesDir, "$currentModelVersion/voice_styles")
+                // Save into the model version the user selected in the import dialog
+                val targetVersion = viewModel.importTargetVersion.value
+                val voiceDir = File(filesDir, "$targetVersion/voice_styles")
                 if (!voiceDir.exists()) {
                     voiceDir.mkdirs()
                 }
@@ -1168,13 +1252,16 @@ class MainActivity : ComponentActivity() {
                 destFile.writeText(jsonString)
                 
                 withContext(Dispatchers.Main) {
-                    // Refresh voice map
-                    setupVoicesMap(currentModelVersion, viewModel.currentLang.value)
-                    
-                    // Select new voice
+                    // Refresh the unified voice list; the new entry lands in [targetVersion]
+                    setupVoiceOptions(viewModel.currentLang.value)
+
+                    // Select the imported voice and make its model version the active one
                     viewModel.selectedVoiceFile.value = finalFileName
                     saveStringPref("selected_voice", finalFileName)
-                    
+                    if (targetVersion != currentModelVersion) {
+                        switchModel(targetVersion)
+                    }
+
                     // Reset playback service engine to reload style
                     val resetIntent = Intent(this@MainActivity, PlaybackService::class.java).apply {
                         action = "RESET_ENGINE"
@@ -1198,40 +1285,50 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deleteVoiceStyle() {
-        val voiceFile = viewModel.pendingDeleteVoiceFile.value ?: viewModel.selectedVoiceFile.value
-        viewModel.pendingDeleteVoiceFile.value = null
-        val defaultVoiceFiles = setOf(
-            "m1.json", "m2.json", "m3.json", "m4.json", "m5.json",
-            "f1.json", "f2.json", "f3.json", "f4.json", "f5.json"
-        )
-        if (defaultVoiceFiles.contains(voiceFile.lowercase())) return
+        val parsed = VoiceOption.parseKey(viewModel.pendingDeleteVoiceKey.value)
+        viewModel.pendingDeleteVoiceKey.value = null
+        val voiceFile = parsed?.second ?: viewModel.selectedVoiceFile.value
+        val version = parsed?.first ?: currentModelVersion
+
+        val builtInFiles = builtInVoiceResources.map { it.first.lowercase() }.toSet()
+        if (voiceFile.lowercase() in builtInFiles) return
 
         try {
-            val file = File(filesDir, "$currentModelVersion/voice_styles/$voiceFile")
+            val file = File(filesDir, "$version/voice_styles/$voiceFile")
             val deleted = file.exists() && file.delete()
             if (!deleted) {
                 Toast.makeText(this, "Failed to delete voice style file", Toast.LENGTH_LONG).show()
                 return
             }
-            
+
             val friendlyName = voiceFile.removeSuffix(".json")
-            
-            // If the deleted voice was the currently selected voice, fall back to default
+
+            // If a deleted voice was selected, fall back to the default voice name
+            var needsEngineReset = false
             if (viewModel.selectedVoiceFile.value == voiceFile) {
-                val defaultVoice = MainViewModel.DEFAULT_VOICE
+                val defaultVoice = viewModel.voiceOptions.firstOrNull { it.fileName == MainViewModel.DEFAULT_VOICE }?.fileName
+                    ?: MainViewModel.DEFAULT_VOICE
                 viewModel.selectedVoiceFile.value = defaultVoice
                 saveStringPref("selected_voice", defaultVoice)
-                
-                // Reset playback service engine to reload style
+                needsEngineReset = true
+            }
+            if (viewModel.selectedVoiceFile2.value == voiceFile) {
+                val defaultVoice2 = viewModel.voiceOptions.firstOrNull { it.fileName == MainViewModel.DEFAULT_VOICE_2 }?.fileName
+                    ?: MainViewModel.DEFAULT_VOICE_2
+                viewModel.selectedVoiceFile2.value = defaultVoice2
+                saveStringPref("selected_voice_2", defaultVoice2)
+            }
+
+            // Refresh voices list
+            setupVoiceOptions(viewModel.currentLang.value)
+
+            if (needsEngineReset) {
                 val resetIntent = Intent(this, PlaybackService::class.java).apply {
                     action = "RESET_ENGINE"
                 }
                 startService(resetIntent)
             }
-            
-            // Refresh voices list
-            setupVoicesMap(currentModelVersion, viewModel.currentLang.value)
-            
+
             Toast.makeText(
                 this,
                 getString(R.string.delete_voice_success, friendlyName),
@@ -1286,15 +1383,8 @@ class MainActivity : ComponentActivity() {
         saveStringPref("selected_lang", sanitizedLang)
 
         currentModelVersion = targetVersion
-        setupVoicesMap(targetVersion, sanitizedLang)
-
-        if (!viewModel.voiceFiles.values.contains(viewModel.selectedVoiceFile.value)) {
-            val fallbackVoice = "F3.json"
-            viewModel.selectedVoiceFile.value = fallbackVoice
-            saveStringPref("selected_voice", fallbackVoice)
-        } else {
-            saveStringPref("selected_voice", viewModel.selectedVoiceFile.value)
-        }
+        setupVoiceOptions(sanitizedLang)
+        saveStringPref("selected_voice", viewModel.selectedVoiceFile.value)
 
         switchModel(targetVersion)
         val resetIntent = Intent(this, PlaybackService::class.java).apply { action = "RESET_ENGINE" }

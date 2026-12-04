@@ -20,6 +20,15 @@ object AssetManager {
         "vi", "na"
     )
 
+    /** Model versions from newest to oldest. Used for listing voices (v3s, then v2s, then v1s). */
+    val VERSION_ORDER = listOf("v3", "v2", "v1")
+
+    private const val PREFS_NAME = "SupertonicPrefs"
+
+    /** Bump this when the voice styles shipped under assets/voice_styles/ change. */
+    private const val BUNDLED_VOICE_STYLES_VERSION = 1
+    private const val KEY_BUNDLED_VOICE_STYLES_VERSION = "bundled_voice_styles_version"
+
     fun getModelVersionForLanguage(lang: String): String {
         val cleanLang = lang.lowercase().substringBefore("-").substringBefore("_")
         return when (cleanLang) {
@@ -59,6 +68,18 @@ object AssetManager {
         }
     }
 
+    /**
+     * Every model version that can speak [lang], newest first (v3, v2, v1).
+     *
+     * English is supported by all three versions, so an English speaker sees v3, v2 and
+     * v1 voices in one list. Other languages only expose the versions actually trained
+     * for them (for example "de" is v3 only, "fr" is v3 and v2).
+     */
+    fun getSupportedVersionsForLanguage(lang: String): List<String> {
+        val cleanLang = lang.lowercase().substringBefore("-").substringBefore("_")
+        return VERSION_ORDER.filter { isLanguageSupported(it, cleanLang) }
+    }
+
     private const val TAG = "AssetManager"
     private const val BASE_URL_V1 = "https://huggingface.co/Supertone/supertonic/resolve/main"
     private const val BASE_URL_V2 = "https://huggingface.co/Supertone/supertonic-2/resolve/main"
@@ -94,6 +115,52 @@ object AssetManager {
     )
 
     private val V3_FILES = V2_FILES
+
+    /**
+     * Installs voice styles that ship inside the APK (assets/voice_styles/<version>/) into
+     * filesDir/<version>/voice_styles/, where the engine looks for them.
+     *
+     * This is why a freshly installed app can offer the v2/v3 English voices without any
+     * download. It runs once per [BUNDLED_VOICE_STYLES_VERSION] so styles the user later
+     * deletes are not silently restored. Existing files are never overwritten, which keeps
+     * a user imported style that happens to share a name intact.
+     */
+    fun installBundledVoiceStyles(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(KEY_BUNDLED_VOICE_STYLES_VERSION, 0) >= BUNDLED_VOICE_STYLES_VERSION) return
+
+        val installed = runCatching {
+            for (version in VERSION_ORDER) {
+                val assetDir = "voice_styles/$version"
+                val names = context.assets.list(assetDir).orEmpty()
+                if (names.isEmpty()) continue
+
+                val targetDir = File(context.filesDir, "$version/voice_styles")
+                if (!targetDir.isDirectory && !targetDir.mkdirs()) {
+                    Log.w(TAG, "Could not create $targetDir for bundled voice styles")
+                    continue
+                }
+
+                for (name in names) {
+                    if (!name.endsWith(".json", ignoreCase = true)) continue
+                    val target = File(targetDir, name)
+                    if (target.exists() && target.length() > 0) continue
+                    context.assets.open("$assetDir/$name").use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    Log.i(TAG, "Installed bundled voice style $version/$name")
+                }
+            }
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "Could not install bundled voice styles", e)
+            false
+        }
+
+        if (installed) {
+            prefs.edit().putInt(KEY_BUNDLED_VOICE_STYLES_VERSION, BUNDLED_VOICE_STYLES_VERSION).apply()
+        }
+    }
 
     fun isV1Ready(context: Context): Boolean = checkReady(context, "v1", V1_FILES)
     fun isV2Ready(context: Context): Boolean = checkReady(context, "v2", V2_FILES)

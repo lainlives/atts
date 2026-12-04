@@ -135,4 +135,12 @@
     <string name="voice_f3">Jessica - 전문적이고 명확한</string>
     <string name="voice_f4">Olivia - 또렷하고 자신감 있는</string>
     <string name="voice_f5">Emily - 상냥하고 온화한</string>
+
+    <!-- Custom Voice Styles -->
+<string name="import_voice_target_label">모델 버전에 설치</string>
+<string name="custom_voices_tip_prefix">더 많은 음성이 필요하신가요? 다음 가이드로 직접 정의를 학습하세요</string>
+<string name="custom_voices_tip_link">Supertonic 음성 복제 가이드</string>
+<string name="custom_voices_tip_suffix">그런 다음 위에서 .json 파일을 가져오세요.</string>
+<string name="custom_voices_empty">아직 가져온 사용자 지정 음성이 없습니다.</string>
+<string name="delete_voice_content_description">음성 삭제</string>
 </resources>

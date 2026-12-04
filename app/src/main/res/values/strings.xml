@@ -198,6 +198,12 @@
     <string name="model_engine_v3">Model v3 (Heavy / Multilingual)</string>
     <string name="custom_voices_title">Custom Voices</string>
     <string name="custom_voices_desc">Manage your imported voice styles (.json files)</string>
+    <string name="import_voice_target_label">Install into model version</string>
+    <string name="custom_voices_tip_prefix">Need more voices? Train your own definitions with</string>
+    <string name="custom_voices_tip_link">the Supertonic voice-clone guide</string>
+    <string name="custom_voices_tip_suffix">then import the .json file above.</string>
+    <string name="custom_voices_empty">No custom voices imported yet.</string>
+    <string name="delete_voice_content_description">Delete voice</string>
     <string name="close_button">Close</string>
 
     <!-- Model v1 Deletion -->

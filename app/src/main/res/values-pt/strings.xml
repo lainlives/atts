@@ -133,4 +133,12 @@
     <string name="voice_f3">Jessica - Profissional, Clara</string>
     <string name="voice_f4">Olivia - Nítida, Confiante</string>
     <string name="voice_f5">Emily - Gentil, Suave</string>
+
+    <!-- Custom Voice Styles -->
+<string name="import_voice_target_label">Instalar na versão do modelo</string>
+<string name="custom_voices_tip_prefix">Precisa de mais vozes? Treine suas próprias definições com</string>
+<string name="custom_voices_tip_link">o guia de clonagem de voz do Supertonic</string>
+<string name="custom_voices_tip_suffix">depois importe o arquivo .json acima.</string>
+<string name="custom_voices_empty">Nenhuma voz personalizada importada ainda.</string>
+<string name="delete_voice_content_description">Excluir voz</string>
 </resources>

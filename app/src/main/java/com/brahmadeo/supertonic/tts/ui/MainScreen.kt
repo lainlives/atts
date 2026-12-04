@@ -39,10 +39,12 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brahmadeo.supertonic.tts.R as AppR
 import androidx.compose.ui.tooling.preview.Preview
+import com.brahmadeo.supertonic.tts.model.VoiceOption
 import com.brahmadeo.supertonic.tts.ui.theme.SupertonicTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,9 +61,9 @@ fun MainScreen(
     currentLangCode: String,
     onLangChange: (String) -> Unit,
 
-    voices: Map<String, String>,
-    selectedVoiceFile: String,
-    onVoiceChange: (String) -> Unit,
+    voices: List<VoiceOption>,
+    selectedVoiceKey: String,
+    onVoiceChange: (VoiceOption) -> Unit,
 
     preferredModelEngine: String,
     onPreferredModelEngineChange: (String) -> Unit,
@@ -69,8 +71,8 @@ fun MainScreen(
 
     isMixingEnabled: Boolean,
     onMixingEnabledChange: (Boolean) -> Unit,
-    selectedVoiceFile2: String,
-    onVoice2Change: (String) -> Unit,
+    selectedVoiceKey2: String,
+    onVoice2Change: (VoiceOption) -> Unit,
     mixAlpha: Float,
     onMixAlphaChange: (Float) -> Unit,
 
@@ -109,26 +111,13 @@ fun MainScreen(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    val defaultVoiceFiles = remember {
-        listOf(
-            "M1.json", "M2.json", "M3.json", "M4.json", "M5.json",
-            "F1.json", "F2.json", "F3.json", "F4.json", "F5.json"
-        )
-    }
-    val voiceEntries = voices.toMap()
-    val sortedVoiceNames = remember(voiceEntries) {
-        voiceEntries.keys.toList().sortedWith { name1, name2 ->
-            val file1 = voiceEntries[name1] ?: ""
-            val file2 = voiceEntries[name2] ?: ""
-            val isCustom1 = file1 !in defaultVoiceFiles
-            val isCustom2 = file2 !in defaultVoiceFiles
-            when {
-                isCustom1 && !isCustom2 -> -1
-                !isCustom1 && isCustom2 -> 1
-                else -> name1.compareTo(name2, ignoreCase = true)
-            }
-        }
-    }
+    // Voices arrive already ordered v3 -> v2 -> v1. Only annotate rows with their model
+    // version when the list actually spans more than one version, so a single-version
+    // install keeps the clean unannotated labels it had before.
+    // Derived on each recomposition (not memoized) because the voice list is a snapshot
+    // list that is mutated in place, so remembering on the list instance would cache a
+    // stale, single-version answer from the first composition.
+    val showVersionBadge = voices.map { it.version }.distinct().size > 1
 
     Scaffold(
         topBar = {
@@ -336,9 +325,10 @@ fun MainScreen(
 
                         DropdownSelector(
                             label = stringResource(AppR.string.voice_style_label),
-                            options = sortedVoiceNames,
-                            selectedOption = voices.entries.find { it.value == selectedVoiceFile }?.key ?: "",
-                            onOptionSelected = { name -> onVoiceChange(voices[name] ?: "M1.json") }
+                            items = voices,
+                            selectedKey = selectedVoiceKey,
+                            showVersionBadge = showVersionBadge,
+                            onItemSelected = onVoiceChange
                         )
 
                         val modelEngineOptions = listOf(
@@ -390,9 +380,10 @@ fun MainScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 DropdownSelector(
                                     label = stringResource(AppR.string.voice_style_2_label),
-                                    options = sortedVoiceNames,
-                                    selectedOption = voices.entries.find { it.value == selectedVoiceFile2 }?.key ?: "",
-                                    onOptionSelected = { name -> onVoice2Change(voices[name] ?: "M2.json") }
+                                    items = voices,
+                                    selectedKey = selectedVoiceKey2,
+                                    showVersionBadge = showVersionBadge,
+                                    onItemSelected = onVoice2Change
                                 )
 
                                 SliderWithLabel(
@@ -698,6 +689,75 @@ fun SliderWithLabel(
 @Composable
 fun DropdownSelector(
     label: String,
+    items: List<VoiceOption>,
+    selectedKey: String,
+    showVersionBadge: Boolean,
+    onItemSelected: (VoiceOption) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedItem = items.firstOrNull { it.key == selectedKey }
+    fun badgeFor(voice: VoiceOption): String? = if (showVersionBadge) "(${voice.version})" else null
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded }
+    ) {
+        OutlinedTextField(
+            value = selectedItem?.let { voice ->
+                badgeFor(voice)?.let { "${voice.displayName}  $it" } ?: voice.displayName
+            } ?: "",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            items.forEach { voice ->
+                val badge = badgeFor(voice)
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = voice.displayName,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (badge != null) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        onItemSelected(voice)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DropdownSelector(
+    label: String,
     options: List<String>,
     selectedOption: String,
     onOptionSelected: (String) -> Unit
@@ -750,15 +810,19 @@ fun MainScreenPreview() {
             languages = mapOf("English" to "en", "Spanish" to "es"),
             currentLangCode = "en",
             onLangChange = {},
-            voices = mapOf("Voice 1" to "v1", "Voice 2" to "v2"),
-            selectedVoiceFile = "v1",
+            voices = listOf(
+                VoiceOption("v3", "F3.json", "Voice 3"),
+                VoiceOption("v2", "M2.json", "Voice 2", isCustom = true),
+                VoiceOption("v1", "F3.json", "Voice 1")
+            ),
+            selectedVoiceKey = "v3|F3.json",
             onVoiceChange = {},
             preferredModelEngine = "default",
             onPreferredModelEngineChange = {},
             onCustomVoicesClick = {},
             isMixingEnabled = true,
             onMixingEnabledChange = {},
-            selectedVoiceFile2 = "v2",
+            selectedVoiceKey2 = "v2|M2.json",
             onVoice2Change = {},
             mixAlpha = 0.5f,
             onMixAlphaChange = {},

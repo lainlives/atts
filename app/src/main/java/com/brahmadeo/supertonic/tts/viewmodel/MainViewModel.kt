@@ -4,10 +4,11 @@ import android.content.Context
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.brahmadeo.supertonic.tts.model.VoiceOption
 import com.brahmadeo.supertonic.tts.utils.AssetManager
 import kotlinx.coroutines.launch
 
@@ -52,14 +53,23 @@ class MainViewModel : ViewModel() {
     var showV3ConfirmDialog = mutableStateOf(false)
     var showV3DeleteDialog = mutableStateOf(false)
     var showDeleteVoiceConfirmDialog = mutableStateOf(false)
-    var pendingDeleteVoiceFile = mutableStateOf<String?>(null)
+    /** VoiceOption.key (e.g. "v3|F3.json") awaiting a delete confirmation. */
+    var pendingDeleteVoiceKey = mutableStateOf<String?>(null)
     var showCustomVoicesDialog = mutableStateOf(false)
+    /** Model version that an imported voice definition will be written into. */
+    var importTargetVersion = mutableStateOf("v1")
     var preferredModelEngine = mutableStateOf("default") // "default", "v1", "v2", "v3"
     var pendingLangCode = ""
     var pendingEngineCode = ""
 
     // Data
-    val voiceFiles = mutableStateMapOf<String, String>()
+    /**
+     * Every voice that can be selected for the current language, across all model
+     * versions that support it, ordered v3 -> v2 -> v1.
+     */
+    val voiceOptions = mutableStateListOf<VoiceOption>()
+
+    fun findVoiceOption(key: String?): VoiceOption? = voiceOptions.firstOrNull { it.key == key }
 
     fun startDownload(context: Context, version: String, onComplete: (String) -> Unit) {
         if (isDownloading.value) return
